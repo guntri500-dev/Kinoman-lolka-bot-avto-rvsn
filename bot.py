@@ -424,11 +424,13 @@ def prepare_video_for_lolka(input_path, output_path, duration, thumb_path=None):
 
 # === ПЕРЕВОД ===
 def translate_title(title):
+    if not title or re.search(r"[а-яА-ЯёЁ]", title):
+        return title
     try:
         return GoogleTranslator(source="auto", target="ru").translate(title)
     except Exception:
         try:
-            return MyMemoryTranslator(source="en-GB", target="ru-RU").translate(title)
+            return MyMemoryTranslator(source="en-GB", target="ru-RU").translate(title[:500])
         except Exception as e:
             log.warning("Ошибка перевода: %s", e)
             return title
