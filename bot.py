@@ -18,6 +18,10 @@ POSTED_FILE = "posted_ids.json"
 COOKIES_FILE = "cookies.txt"
 WEBHOOK_URL = os.environ.get("LOLKA_WEBHOOK_URL")
 
+# Оформление вебхука (имя и аватарка в канале)
+WEBHOOK_USERNAME = "Киноман • Трейлеры"
+WEBHOOK_AVATAR_URL = "https://img.icons8.com/fluency/240/clapperboard.png"
+
 MAX_DURATION = 600        # Максимум 10 минут
 HARD_LIMIT_MB = 24.9      # Абсолютный потолок — никогда не превышаем
 TARGET_SIZE_MB = 24.6     # Целимся сюда (запас 0.3 МБ под разброс 2-pass/VBV)
@@ -31,7 +35,6 @@ MAX_RETRY_OVERFLOW = 3    # Сколько раз пережимать, если
 FORCE_IPV4 = True         # Принудительно IPv4 (лечит "Network is unreachable")
 DOWNLOAD_RETRIES = 3      # Сколько раз пробовать скачать одно видео
 DOWNLOAD_RETRY_DELAY = 8  # Пауза между попытками скачивания, сек
-# Прокси (если нужен): например "http://user:pass@host:port" или "socks5://host:port"
 PROXY_URL = os.environ.get("YTDLP_PROXY", "")
 
 logging.basicConfig(
@@ -253,9 +256,13 @@ def prepend_thumbnail_frame(video_path, thumb_path, output_path):
 
         target_w, target_h = 1280, 720
 
+        # Сочная цветокоррекция + резкость специально для обложки
         vf_filter = (
             f"[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
-            f"crop={w}:{h},eq=contrast=1.05:saturation=1.10,setsar=1[thumb];"
+            f"crop={w}:{h},"
+            f"eq=contrast=1.14:saturation=1.28:brightness=-0.02,"
+            f"unsharp=5:5:0.8:5:5:0.0,"
+            f"setsar=1[thumb];"
             f"[0:v][thumb]overlay=0:0:enable='between(t,0,0.15)',"
             f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
             f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=black,"
@@ -285,7 +292,7 @@ def prepend_thumbnail_frame(video_path, thumb_path, output_path):
 
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 20000:
-            log.info("Обложка вклеена (crf=18, eq) + кадр нормализован до 1280x720!")
+            log.info("Сочная обложка вклеена (contrast=1.14, sat=1.28, sharp) + кадр 1280x720!")
             return
     except Exception as e:
         log.warning("Ошибка при вклейке обложки: %s", e)
@@ -422,7 +429,7 @@ def prepare_video_for_lolka(input_path, output_path, duration, thumb_path=None):
         os.remove(temp_with_cover)
 
 
-# === ПЕРЕВОД ===
+# === ПЕРЕВОД И ФОРМАТИРОВАНИЕ ТЕКСТА ===
 def translate_title(title):
     if not title or re.search(r"[а-яА-ЯёЁ]", title):
         return title
@@ -436,6 +443,33 @@ def translate_title(title):
             return title
 
 
+def format_duration(seconds):
+    sec = int(round(seconds))
+    mins, s = divmod(sec, 60)
+    hrs, mins = divmod(mins, 60)
+    if hrs > 0:
+        return f"{hrs}:{mins:02d}:{s:02d}"
+    return f"{mins}:{s:02d}"
+
+
+def build_caption(item):
+    orig_title = item["title"].strip()
+    ru_title = translate_title(orig_title).strip()
+
+    # Убираем дубль, если заголовок уже был на русском
+    if ru_title.lower() == orig_title.lower():
+        header = f"🎬 **{ru_title}**"
+    else:
+        header = f"🎬 **{ru_title}**\n_{orig_title}_"
+
+    views_str = f"{item['view_count']:,}".replace(",", " ")
+    dur_str = format_duration(item["duration"])
+    meta = f"👁 {views_str} просмотров • ⏱ {dur_str}"
+    cta = "Оцените трейлер реакциями ниже: 🔥 — жду | 😐 — мимо"
+
+    return f"{header}\n{meta}\n{cta}"
+
+
 # === ОТПРАВКА ===
 def send_to_lolka(video_path, caption):
     if not WEBHOOK_URL:
@@ -443,6 +477,8 @@ def send_to_lolka(video_path, caption):
 
     filename = "kinoman_video.mp4"
     payload = {
+        "username": WEBHOOK_USERNAME,
+        "avatar_url": WEBHOOK_AVATAR_URL,
         "content": caption,
         "attachments": [
             {
@@ -528,8 +564,7 @@ def main():
                           vid_id, final_size, HARD_LIMIT_MB)
                 continue
 
-            ru_title = translate_title(item["title"])
-            caption = f"🎬 **{ru_title}**\n_{item['title']}_\n👁 Просмотры: {item['view_count']}"
+            caption = build_caption(item)
 
             send_to_lolka(final_file, caption)
             log.info("Видео %s успешно отправлено в Лолку (%.2f МБ)!", vid_id, final_size)
